@@ -1,6 +1,7 @@
-import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './istefany_lima_tutor.jsx';
 
-export default defineConfig({
-  plugins: [react()],
-});
+ReactDOM.createRoot(document.getElementById('root')).render(
+React.createElement(App)
+);
