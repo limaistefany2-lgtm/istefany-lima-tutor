@@ -27,8 +27,13 @@ const FIREBASE_CONFIG = {
 const isFirebaseConfigured = FIREBASE_CONFIG.apiKey !== "COLE_SUA_API_KEY_AQUI";
 let db = null;
 if (isFirebaseConfigured) {
-  const app = getApps().length === 0 ? initializeApp(FIREBASE_CONFIG) : getApps()[0];
-  db = getFirestore(app);
+  try {
+    const app = getApps().length === 0 ? initializeApp(FIREBASE_CONFIG) : getApps()[0];
+    db = getFirestore(app);
+  } catch (err) {
+    console.error('Erro ao inicializar Firebase:', err);
+    db = null;
+  }
 }
 
 // --- PALETA EDITORIAL ---
@@ -201,12 +206,18 @@ export default function App() {
       ['library', setLibrary]
     ];
     const unsubs = keys.map(([key, setter]) =>
-      onSnapshot(doc(db, 'istefany_tutor_app', key), (snap) => {
-        if (snap.exists() && Array.isArray(snap.data().items)) {
-          setter(snap.data().items);
-          localStorage.setItem(`istefany_prod_${key}`, JSON.stringify(snap.data().items));
+      onSnapshot(
+        doc(db, 'istefany_tutor_app', key),
+        (snap) => {
+          if (snap.exists() && Array.isArray(snap.data().items)) {
+            setter(snap.data().items);
+            localStorage.setItem(`istefany_prod_${key}`, JSON.stringify(snap.data().items));
+          }
+        },
+        (error) => {
+          console.error(`Erro no listener Firestore (${key}):`, error);
         }
-      })
+      )
     );
     return () => unsubs.forEach((u) => u());
   }, []);
