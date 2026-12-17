@@ -65,13 +65,9 @@ const INITIAL_USERS = [
 ];
 
 const INITIAL_SLOTS = [];
-
 const INITIAL_BOOKINGS = [];
-
 const INITIAL_INVOICES = [];
-
 const INITIAL_MESSAGES = [];
-
 const INITIAL_LIBRARY = [];
 
 const POLICIES_LIST = [
@@ -167,7 +163,6 @@ const copyToClipboard = (text) => {
 };
 
 export default function App() {
-  // Persistência local de fallback + sincronização em nuvem (Firebase Firestore)
   const loadState = (key, fallback) => {
     try {
       const saved = localStorage.getItem(`istefany_prod_${key}`);
@@ -235,7 +230,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('agenda');
   const [toast, setToast] = useState(null);
 
-  // Estados da Landing Page (Simulador de Grupo & Promoção)
+  // Estados da Landing Page
   const [groupCount, setGroupCount] = useState(3);
   const [promoModalOpen, setPromoModalOpen] = useState(false);
   const [promoAgreed, setPromoAgreed] = useState(false);
@@ -263,6 +258,10 @@ export default function App() {
   const [newSlotTime, setNewSlotTime] = useState('15:00');
   const [newSlotDuration, setNewSlotDuration] = useState(60);
   const [adminDirectStudentPhone, setAdminDirectStudentPhone] = useState('');
+
+  // Estados de Edição de Nome (Perfil)
+  const [isEditingName, setIsEditingName] = useState(false);
+  const [editNameValue, setEditNameValue] = useState('');
 
   // Estados do Financeiro (Admin)
   const [newInvoice, setNewInvoice] = useState({
@@ -306,7 +305,6 @@ export default function App() {
     [users, currentUserId]
   );
 
-  // Verificar bloqueio financeiro ou falta de créditos do aluno
   const studentStatusInfo = useMemo(() => {
     if (!currentUser || currentUser.role === 'admin') {
       return { blocked: false, reason: '', totalCredits: 999 };
@@ -375,7 +373,7 @@ export default function App() {
     const validGroup =
       regForm.modality === 'mensal_grupo'
         ? [
-            { name: regForm.name, phone: cleaned },
+            { name: regForm.name.trim(), phone: cleaned },
             ...regForm.groupMembers
               .filter((m) => m.name.trim() && cleanPhone(m.phone))
               .map((m) => ({ name: m.name.trim(), phone: cleanPhone(m.phone) }))
@@ -408,7 +406,79 @@ export default function App() {
     showToast('Cadastro realizado! Leia e aceite as políticas para liberar sua agenda.');
   };
 
+  // --- AÇÕES DE PERFIL (EDITAR NOME) & EXCLUSÃO DE COBRANÇA ---
+  const handleUpdateUserName = (e) => {
+    e.preventDefault();
+    const trimmed = editNameValue.trim();
+    if (!trimmed) {
+      showToast('Digite um nome válido.', 'error');
+      return;
+    }
+    setUsers((prev) =>
+      prev.map((u) => (u.id === currentUser.id ? { ...u, name: trimmed } : u))
+    );
+    setBookings((prev) =>
+      prev.map((b) =>
+        b.studentId === currentUser.id ? { ...b, studentName: trimmed } : b
+      )
+    );
+    setInvoices((prev) =>
+      prev.map((inv) =>
+        inv.studentId === currentUser.id ? { ...inv, studentName: trimmed } : inv
+      )
+    );
+    setIsEditingName(false);
+    showToast('Seu nome foi atualizado com sucesso!');
+  };
+
+  const handleDeleteInvoice = (invId) => {
+    setInvoices((prev) => prev.filter((i) => i.id !== invId));
+    showToast('Cobrança removida.');
+  };
+
   // --- AÇÕES DE AGENDA & GRUPO SINCRONIZADO ---
+  const consumeCreditsForBooking = (booking) => {
+    if (booking.isGroup && booking.groupResponses?.length) {
+      const memberPhones = booking.groupResponses.map((m) => cleanPhone(m.phone));
+      setUsers((prev) =>
+        prev.map((u) => {
+          if (!memberPhones.includes(cleanPhone(u.phone))) return u;
+          if (u.credits > 0) return { ...u, credits: u.credits - 1 };
+          if (u.bonusCredits > 0) return { ...u, bonusCredits: u.bonusCredits - 1 };
+          return u;
+        })
+      );
+    } else {
+      setUsers((prev) =>
+        prev.map((u) => {
+          if (cleanPhone(u.phone) !== cleanPhone(booking.studentPhone)) return u;
+          if (u.credits > 0) return { ...u, credits: u.credits - 1 };
+          if (u.bonusCredits > 0) return { ...u, bonusCredits: u.bonusCredits - 1 };
+          return u;
+        })
+      );
+    }
+  };
+
+  const refundCreditsForBooking = (booking) => {
+    if (booking.isGroup && booking.groupResponses?.length) {
+      const memberPhones = booking.groupResponses.map((m) => cleanPhone(m.phone));
+      setUsers((prev) =>
+        prev.map((u) =>
+          memberPhones.includes(cleanPhone(u.phone)) ? { ...u, credits: (u.credits || 0) + 1 } : u
+        )
+      );
+    } else {
+      setUsers((prev) =>
+        prev.map((u) =>
+          cleanPhone(u.phone) === cleanPhone(booking.studentPhone)
+            ? { ...u, credits: (u.credits || 0) + 1 }
+            : u
+        )
+      );
+    }
+  };
+
   const handleCreateSlot = (e) => {
     e.preventDefault();
     if (!newSlotDate || !newSlotTime) return;
@@ -465,48 +535,6 @@ export default function App() {
     setSlots((prev) => prev.filter((s) => s.id !== slotId));
     setBookings((prev) => prev.filter((b) => b.slotId !== slotId));
     showToast('Horário removido da agenda.');
-  };
-
-  const consumeCreditsForBooking = (booking) => {
-    if (booking.isGroup && booking.groupResponses?.length) {
-      const memberPhones = booking.groupResponses.map((m) => cleanPhone(m.phone));
-      setUsers((prev) =>
-        prev.map((u) => {
-          if (!memberPhones.includes(cleanPhone(u.phone))) return u;
-          if (u.credits > 0) return { ...u, credits: u.credits - 1 };
-          if (u.bonusCredits > 0) return { ...u, bonusCredits: u.bonusCredits - 1 };
-          return u;
-        })
-      );
-    } else {
-      setUsers((prev) =>
-        prev.map((u) => {
-          if (cleanPhone(u.phone) !== cleanPhone(booking.studentPhone)) return u;
-          if (u.credits > 0) return { ...u, credits: u.credits - 1 };
-          if (u.bonusCredits > 0) return { ...u, bonusCredits: u.bonusCredits - 1 };
-          return u;
-        })
-      );
-    }
-  };
-
-  const refundCreditsForBooking = (booking) => {
-    if (booking.isGroup && booking.groupResponses?.length) {
-      const memberPhones = booking.groupResponses.map((m) => cleanPhone(m.phone));
-      setUsers((prev) =>
-        prev.map((u) =>
-          memberPhones.includes(cleanPhone(u.phone)) ? { ...u, credits: (u.credits || 0) + 1 } : u
-        )
-      );
-    } else {
-      setUsers((prev) =>
-        prev.map((u) =>
-          cleanPhone(u.phone) === cleanPhone(booking.studentPhone)
-            ? { ...u, credits: (u.credits || 0) + 1 }
-            : u
-        )
-      );
-    }
   };
 
   const handleRequestSlot = (slot) => {
@@ -738,7 +766,6 @@ export default function App() {
 
     setMessages((prev) => [...prev, newMsg]);
 
-    // Se a professora anexou um documento (PDF/Word/Áudio/Imagem), cataloga na Biblioteca automaticamente
     if (currentUser.role === 'admin' && msgAttachment) {
       const targetStudent = users.find((u) => cleanPhone(u.phone) === targetPhone);
       setLibrary((prev) => [
@@ -815,6 +842,17 @@ export default function App() {
   // --- DADOS FILTRADOS PARA EXIBIÇÃO ---
   const studentsList = useMemo(() => users.filter((u) => u.role === 'student'), [users]);
 
+  const financialSummary = useMemo(() => {
+    const totalPaid = invoices
+      .filter((inv) => inv.status === 'paid')
+      .reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
+    const totalPending = invoices
+      .filter((inv) => inv.status !== 'paid')
+      .reduce((sum, inv) => sum + Number(inv.amount || 0), 0);
+    const paidCount = invoices.filter((inv) => inv.status === 'paid').length;
+    return { totalPaid, totalPending, paidCount };
+  }, [invoices]);
+
   const myBookings = useMemo(() => {
     if (!currentUser) return [];
     if (currentUser.role === 'admin') return bookings;
@@ -862,7 +900,6 @@ export default function App() {
     });
   }, [library, libFilter, libSearch, currentUser]);
 
-  // Cálculo simulador de grupo na Landing Page
   const groupTotalAmount = 185 + (groupCount - 1) * 115;
   const groupSplitAmount = (groupTotalAmount / groupCount).toFixed(2).replace('.', ',');
 
@@ -872,7 +909,6 @@ export default function App() {
   if (viewMode === 'landing') {
     return (
       <div className="min-h-screen bg-[#F8F5F1] text-[#2B1D16] font-sans selection:bg-[#5E1B28] selection:text-white">
-        {/* NAVBAR */}
         <header className="sticky top-0 z-40 bg-[#F8F5F1]/95 backdrop-blur border-b border-[#2B1D16]/10">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 h-20 flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -905,7 +941,6 @@ export default function App() {
           </div>
         </header>
 
-        {/* HERO SECTION */}
         <section className="relative overflow-hidden py-14 sm:py-20 border-b border-[#2B1D16]/10">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 grid lg:grid-cols-12 gap-12 items-center">
             <div className="lg:col-span-7 space-y-6">
@@ -962,7 +997,6 @@ export default function App() {
           </div>
         </section>
 
-        {/* METODOLOGIA */}
         <section id="metodologia" className="py-16 sm:py-24 bg-white border-b border-[#2B1D16]/10">
           <div className="max-w-6xl mx-auto px-4 sm:px-6">
             <div className="text-center max-w-2xl mx-auto mb-14 space-y-3">
@@ -1017,7 +1051,6 @@ export default function App() {
           </div>
         </section>
 
-        {/* MODALIDADES & VALORES */}
         <section id="valores" className="py-16 sm:py-24 bg-[#F8F5F1] border-b border-[#2B1D16]/10">
           <div className="max-w-6xl mx-auto px-4 sm:px-6">
             <div className="text-center max-w-2xl mx-auto mb-14 space-y-3">
@@ -1033,7 +1066,6 @@ export default function App() {
             </div>
 
             <div className="grid lg:grid-cols-3 gap-8 items-stretch">
-              {/* CARD 1: AULA AVULSA */}
               <div className="rounded-3xl bg-white p-8 border border-[#2B1D16]/10 shadow-sm flex flex-col justify-between">
                 <div className="space-y-5">
                   <span className="inline-block px-3 py-1 rounded-full bg-[#162A45]/10 text-[#162A45] text-xs font-bold uppercase tracking-wider">
@@ -1076,7 +1108,6 @@ export default function App() {
                 </a>
               </div>
 
-              {/* CARD 2: MENSAL INDIVIDUAL (DESTAQUE) */}
               <div className="rounded-3xl bg-[#162A45] text-[#F8F5F1] p-8 shadow-xl relative flex flex-col justify-between ring-4 ring-[#5E1B28]/30">
                 <div className="space-y-5">
                   <div className="flex items-center justify-between">
@@ -1125,7 +1156,6 @@ export default function App() {
                 </a>
               </div>
 
-              {/* CARD 3: GRUPO PROMOCIONAL */}
               <div className="rounded-3xl bg-white p-8 border-2 border-[#5E1B28]/40 shadow-sm flex flex-col justify-between">
                 <div className="space-y-4">
                   <span className="inline-block px-3 py-1 rounded-full bg-[#5E1B28]/10 text-[#5E1B28] text-xs font-bold uppercase tracking-wider">
@@ -1145,7 +1175,6 @@ export default function App() {
                     </p>
                   </div>
 
-                  {/* Simulador de Rateio */}
                   <div className="p-3.5 rounded-2xl bg-[#F8F5F1] border border-[#2B1D16]/10 space-y-2">
                     <div className="flex items-center justify-between text-xs font-semibold text-[#162A45]">
                       <span>Simular rateio do grupo:</span>
@@ -1199,7 +1228,6 @@ export default function App() {
           </div>
         </section>
 
-        {/* MODAL DE CONDIÇÕES DA PROMOÇÃO DE GRUPO */}
         {promoModalOpen && (
           <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl max-w-lg w-full p-6 sm:p-8 shadow-2xl border border-[#2B1D16]/15 space-y-5">
@@ -1281,7 +1309,6 @@ export default function App() {
           </div>
         )}
 
-        {/* CONTATO & RODAPÉ */}
         <footer id="contato" className="bg-[#162A45] text-[#F8F5F1] py-16">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 grid md:grid-cols-2 gap-10 items-center">
             <div className="space-y-4">
@@ -1405,6 +1432,8 @@ export default function App() {
                 </label>
                 <input
                   type="tel"
+                  name="login_phone"
+                  autoComplete="tel"
                   required
                   placeholder="Ex: 75991112222"
                   value={loginPhone}
@@ -1419,6 +1448,8 @@ export default function App() {
                 </label>
                 <input
                   type="password"
+                  name="login_pin"
+                  autoComplete="current-password"
                   required
                   maxLength={6}
                   placeholder="••••"
@@ -1441,6 +1472,9 @@ export default function App() {
                 <label className="block text-xs font-bold uppercase text-[#162A45] mb-1">Nome Completo *</label>
                 <input
                   type="text"
+                  name="student_full_name"
+                  autoComplete="name"
+                  placeholder="Ex: Maria Clara Souza"
                   required
                   value={regForm.name}
                   onChange={(e) => setRegForm({ ...regForm, name: e.target.value })}
@@ -1453,6 +1487,8 @@ export default function App() {
                   <label className="block text-xs font-bold uppercase text-[#162A45] mb-1">Nascimento *</label>
                   <input
                     type="date"
+                    name="student_birth_date"
+                    autoComplete="bday"
                     required
                     value={regForm.birthDate}
                     onChange={(e) => setRegForm({ ...regForm, birthDate: e.target.value })}
@@ -1463,6 +1499,8 @@ export default function App() {
                   <label className="block text-xs font-bold uppercase text-[#162A45] mb-1">Celular (DDD) *</label>
                   <input
                     type="tel"
+                    name="student_phone"
+                    autoComplete="tel"
                     required
                     placeholder="75999999999"
                     value={regForm.phone}
@@ -1477,6 +1515,8 @@ export default function App() {
                   <label className="block text-xs font-bold uppercase text-[#162A45] mb-1">E-mail</label>
                   <input
                     type="email"
+                    name="student_email"
+                    autoComplete="email"
                     value={regForm.email}
                     onChange={(e) => setRegForm({ ...regForm, email: e.target.value })}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#2B1D16]/20 text-sm"
@@ -1486,6 +1526,8 @@ export default function App() {
                   <label className="block text-xs font-bold uppercase text-[#162A45] mb-1">Crie seu PIN *</label>
                   <input
                     type="password"
+                    name="student_new_pin"
+                    autoComplete="new-password"
                     required
                     maxLength={6}
                     placeholder="4 dígitos"
@@ -1599,9 +1641,20 @@ export default function App() {
               <h1 className="font-serif font-bold text-base sm:text-lg leading-tight">
                 Istefany Lima - English Tutor
               </h1>
-              <p className="text-[11px] text-white/70">
-                {isAdmin ? 'Painel Administrativo' : `Área do Aluno • ${currentUser.name}`}
-              </p>
+              <div className="flex items-center gap-2 text-[11px] text-white/70">
+                <span>
+                  {isAdmin ? `Painel Administrativo • ${currentUser.name}` : `Área do Aluno • ${currentUser.name}`}
+                </span>
+                <button
+                  onClick={() => {
+                    setEditNameValue(currentUser.name);
+                    setIsEditingName(true);
+                  }}
+                  className="underline hover:text-white transition"
+                >
+                  Editar nome
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1686,12 +1739,45 @@ export default function App() {
 
       {/* CONTEÚDO PRINCIPAL */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-8">
+        {isEditingName && (
+          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+            <form
+              onSubmit={handleUpdateUserName}
+              className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-[#2B1D16]/15 space-y-4"
+            >
+              <h3 className="font-serif text-xl font-bold text-[#162A45]">Editar seu nome</h3>
+              <input
+                type="text"
+                required
+                value={editNameValue}
+                onChange={(e) => setEditNameValue(e.target.value)}
+                className="w-full px-4 py-2.5 rounded-xl border border-[#2B1D16]/20 text-sm"
+                placeholder="Seu nome completo"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingName(false)}
+                  className="flex-1 py-2.5 rounded-full border border-stone-300 text-xs font-bold text-stone-600"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-full bg-[#162A45] hover:bg-[#5E1B28] text-white text-xs font-bold transition"
+                >
+                  Salvar Nome
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
         {/* ====================================================================
             ABA 1: AGENDA & CONTINGÊNCIA
            ==================================================================== */}
         {activeTab === 'agenda' && (
           <div className="grid lg:grid-cols-12 gap-8">
-            {/* COLUNA ESQUERDA: CRIAÇÃO DE HORÁRIOS (ADMIN) OU RESUMO DE SALDO (ALUNO) */}
             <div className="lg:col-span-4 space-y-6">
               {isAdmin ? (
                 <form
@@ -1800,9 +1886,7 @@ export default function App() {
               )}
             </div>
 
-            {/* COLUNA DIREITA: CONTINGÊNCIAS + HORÁRIOS DISPONÍVEIS */}
             <div className="lg:col-span-8 space-y-8">
-              {/* SOLICITAÇÕES EM CONTINGÊNCIA */}
               <section className="space-y-4">
                 <h3 className="font-serif text-2xl font-bold text-[#162A45] flex items-center gap-2">
                   <AlertCircle className="w-5 h-5 text-[#5E1B28]" />
@@ -1866,7 +1950,6 @@ export default function App() {
                               )}
                             </div>
 
-                            {/* PAINEL DE CONFIRMAÇÃO SINCRONIZADA DO GRUPO */}
                             {booking.isGroup && booking.groupResponses?.length > 0 && (
                               <div className="p-4 rounded-2xl bg-[#F8F5F1] border border-[#2B1D16]/10 space-y-3">
                                 <p className="text-xs font-bold uppercase tracking-wider text-[#162A45]">
@@ -1934,7 +2017,6 @@ export default function App() {
                 )}
               </section>
 
-              {/* HORÁRIOS DISPONÍVEIS */}
               <section className="space-y-4">
                 <h3 className="font-serif text-2xl font-bold text-[#162A45]">
                   Horários Disponíveis na Agenda
@@ -2002,88 +2084,130 @@ export default function App() {
         )}
 
         {/* ====================================================================
-            ABA 2: AULAS A SEGUIR & CONTROLE DE PRESENÇA / FALTA
+            ABA 2: AULAS A SEGUIR & HISTÓRICO DE AULAS REALIZADAS
            ==================================================================== */}
         {activeTab === 'upcoming' && (
-          <div className="space-y-6">
+          <div className="space-y-8">
             <div>
               <h2 className="font-serif text-2xl font-bold text-[#162A45]">Aulas Confirmadas & Histórico</h2>
               <p className="text-sm text-[#2B1D16]/70">
-                Acompanhe suas próximas aulas trancadas e registros de presença/reposição.
+                Acompanhe suas próximas aulas trancadas e o histórico de aulas realizadas.
               </p>
             </div>
 
-            {myBookings.filter((b) => b.status === 'confirmed').length === 0 ? (
-              <div className="bg-white p-8 rounded-3xl border border-[#2B1D16]/10 text-center text-sm text-[#2B1D16]/60">
-                Nenhuma aula confirmada no momento.
-              </div>
-            ) : (
-              <div className="grid md:grid-cols-2 gap-5">
-                {myBookings
-                  .filter((b) => b.status === 'confirmed')
-                  .map((b) => (
-                    <div
-                      key={b.id}
-                      className="bg-white p-6 rounded-3xl border border-[#2B1D16]/10 shadow-sm space-y-4"
-                    >
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900 text-xs font-bold">
-                            Confirmada & Trancada
+            <div className="space-y-4">
+              <h3 className="font-serif text-xl font-bold text-[#162A45]">Próximas Aulas Confirmadas</h3>
+              {myBookings.filter((b) => b.status === 'confirmed' && b.attendance === 'scheduled').length === 0 ? (
+                <div className="bg-white p-6 rounded-3xl border border-[#2B1D16]/10 text-center text-sm text-[#2B1D16]/60">
+                  Nenhuma aula futura agendada no momento.
+                </div>
+              ) : (
+                <div className="grid md:grid-cols-2 gap-5">
+                  {myBookings
+                    .filter((b) => b.status === 'confirmed' && b.attendance === 'scheduled')
+                    .map((b) => (
+                      <div
+                        key={b.id}
+                        className="bg-white p-6 rounded-3xl border border-[#2B1D16]/10 shadow-sm space-y-4"
+                      >
+                        <div className="flex items-start justify-between">
+                          <div>
+                            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-900 text-xs font-bold">
+                              Confirmada & Trancada
+                            </span>
+                            <h3 className="font-serif text-xl font-bold text-[#162A45] mt-2">
+                              {formatDateBR(b.date)} • {b.time}
+                            </h3>
+                            <p className="text-xs text-[#2B1D16]/75 mt-1">
+                              Aluno(a): <strong>{b.studentName}</strong> ({b.duration} min)
+                              {b.isGroup && ' • Turma em Grupo'}
+                            </p>
+                          </div>
+
+                          <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#F8F5F1] text-[#2B1D16]">
+                            Agendada
                           </span>
-                          <h3 className="font-serif text-xl font-bold text-[#162A45] mt-2">
-                            {formatDateBR(b.date)} • {b.time}
-                          </h3>
-                          <p className="text-xs text-[#2B1D16]/75 mt-1">
-                            Aluno(a): <strong>{b.studentName}</strong> ({b.duration} min)
-                            {b.isGroup && ' • Turma em Grupo'}
-                          </p>
                         </div>
 
-                        <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#F8F5F1] text-[#2B1D16]">
-                          {b.attendance === 'scheduled' && 'Agendada'}
+                        {isAdmin && (
+                          <div className="pt-3 border-t border-[#2B1D16]/10 space-y-2">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-[#2B1D16]/60">
+                              Registrar Frequência da Aula:
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                onClick={() => handleAttendanceAction(b, 'attended')}
+                                className="px-3 py-1.5 rounded-full bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800"
+                              >
+                                Aula Realizada
+                              </button>
+                              <button
+                                onClick={() => handleAttendanceAction(b, 'absent_free_reschedule')}
+                                className="px-3 py-1.5 rounded-full bg-[#162A45] text-white text-xs font-bold hover:bg-[#223e66]"
+                              >
+                                Falta: 1 Reposição Gratuita
+                              </button>
+                              <button
+                                onClick={() => handleAttendanceAction(b, 'absent_no_reschedule')}
+                                className="px-3 py-1.5 rounded-full bg-[#5E1B28] text-white text-xs font-bold hover:bg-[#47131D]"
+                              >
+                                Falta: Sem Reposição
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <h3 className="font-serif text-xl font-bold text-[#162A45]">Histórico de Aulas Realizadas & Faltas</h3>
+              {myBookings.filter((b) => b.status === 'confirmed' && b.attendance !== 'scheduled').length === 0 ? (
+                <div className="bg-white p-6 rounded-3xl border border-[#2B1D16]/10 text-center text-sm text-[#2B1D16]/60">
+                  Nenhuma aula concluída no histórico ainda.
+                </div>
+              ) : (
+                <div className="grid md:grid-cols-2 gap-5">
+                  {myBookings
+                    .filter((b) => b.status === 'confirmed' && b.attendance !== 'scheduled')
+                    .map((b) => (
+                      <div
+                        key={b.id}
+                        className="bg-white/80 p-5 rounded-3xl border border-[#2B1D16]/10 flex items-center justify-between gap-3"
+                      >
+                        <div>
+                          <h4 className="font-serif text-lg font-bold text-[#162A45]">
+                            {formatDateBR(b.date)} • {b.time}
+                          </h4>
+                          <p className="text-xs text-[#2B1D16]/75 mt-0.5">
+                            Aluno(a): <strong>{b.studentName}</strong> ({b.duration} min)
+                          </p>
+                        </div>
+                        <span
+                          className={`text-xs font-bold px-3 py-1 rounded-full ${
+                            b.attendance === 'attended'
+                              ? 'bg-emerald-100 text-emerald-900'
+                              : b.attendance === 'absent_free_reschedule'
+                              ? 'bg-sky-100 text-sky-900'
+                              : 'bg-rose-100 text-rose-900'
+                          }`}
+                        >
                           {b.attendance === 'attended' && 'Realizada'}
-                          {b.attendance === 'absent_free_reschedule' && 'Falta (1 Reposição Liberada)'}
-                          {b.attendance === 'absent_no_reschedule' && 'Falta (Sem Reposição)'}
+                          {b.attendance === 'absent_free_reschedule' && 'Falta (Reposição)'}
+                          {b.attendance === 'absent_no_reschedule' && 'Falta (S/ Reposição)'}
                         </span>
                       </div>
-
-                      {isAdmin && (
-                        <div className="pt-3 border-t border-[#2B1D16]/10 space-y-2">
-                          <p className="text-[11px] font-bold uppercase tracking-wider text-[#2B1D16]/60">
-                            Registrar Frequência da Aula:
-                          </p>
-                          <div className="flex flex-wrap gap-2">
-                            <button
-                              onClick={() => handleAttendanceAction(b, 'attended')}
-                              className="px-3 py-1.5 rounded-full bg-emerald-700 text-white text-xs font-bold hover:bg-emerald-800"
-                            >
-                              Aula Realizada
-                            </button>
-                            <button
-                              onClick={() => handleAttendanceAction(b, 'absent_free_reschedule')}
-                              className="px-3 py-1.5 rounded-full bg-[#162A45] text-white text-xs font-bold hover:bg-[#223e66]"
-                            >
-                              Falta: 1 Reposição Gratuita
-                            </button>
-                            <button
-                              onClick={() => handleAttendanceAction(b, 'absent_no_reschedule')}
-                              className="px-3 py-1.5 rounded-full bg-[#5E1B28] text-white text-xs font-bold hover:bg-[#47131D]"
-                            >
-                              Falta: Sem Reposição
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-              </div>
-            )}
+                    ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
         {/* ====================================================================
-            ABA 3: MENSALIDADES, BOLETOS & CRÉDITOS (DATA A DATA)
+            ABA 3: MENSALIDADES, BOLETOS, RENDIMENTOS & CRÉDITOS
            ==================================================================== */}
         {activeTab === 'finance' && (
           <div className="grid lg:grid-cols-12 gap-8">
@@ -2201,6 +2325,33 @@ export default function App() {
             )}
 
             <div className={isAdmin ? 'lg:col-span-8 space-y-4' : 'lg:col-span-12 space-y-4'}>
+              {isAdmin && (
+                <div className="grid sm:grid-cols-2 gap-4 mb-2">
+                  <div className="bg-[#162A45] text-white p-5 rounded-3xl shadow-sm">
+                    <p className="text-xs uppercase tracking-wider text-white/70 font-bold">
+                      Ganhos Confirmados (Pagos)
+                    </p>
+                    <p className="font-serif text-3xl font-bold mt-1">
+                      R$ {financialSummary.totalPaid.toFixed(2).replace('.', ',')}
+                    </p>
+                    <p className="text-[11px] text-emerald-300 mt-1">
+                      {financialSummary.paidCount} pagamento(s) confirmado(s)
+                    </p>
+                  </div>
+                  <div className="bg-white border border-[#2B1D16]/10 p-5 rounded-3xl shadow-sm">
+                    <p className="text-xs uppercase tracking-wider text-[#5E1B28] font-bold">
+                      A Receber (Pendente)
+                    </p>
+                    <p className="font-serif text-3xl font-bold text-[#162A45] mt-1">
+                      R$ {financialSummary.totalPending.toFixed(2).replace('.', ',')}
+                    </p>
+                    <p className="text-[11px] text-[#2B1D16]/60 mt-1">
+                      Soma automática dos boletos em aberto
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <h2 className="font-serif text-2xl font-bold text-[#162A45]">
                 {isAdmin ? 'Controle de Mensalidades & Baixa de Pagamentos' : 'Minhas Mensalidades & Boletos'}
               </h2>
@@ -2272,6 +2423,16 @@ export default function App() {
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition"
                           >
                             <FileCheck className="w-4 h-4" /> Confirmar Pagamento
+                          </button>
+                        )}
+
+                        {isAdmin && (
+                          <button
+                            onClick={() => handleDeleteInvoice(inv.id)}
+                            className="p-2 rounded-full text-stone-400 hover:text-[#5E1B28] hover:bg-[#5E1B28]/10 transition"
+                            title="Apagar cobrança"
+                          >
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         )}
 
@@ -2524,7 +2685,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* LISTA DE MENSAGENS */}
                 <div className="flex-1 p-5 overflow-y-auto space-y-4 bg-[#F8F5F1]/60">
                   {messages
                     .filter((m) => {
@@ -2571,7 +2731,6 @@ export default function App() {
                               </div>
                             )}
 
-                            {/* NOTA & ESCALA AMERICANA */}
                             {m.grade !== null && american && (
                               <div className="p-3 rounded-xl bg-white text-[#2B1D16] border border-[#2B1D16]/15 space-y-1">
                                 <div className="flex items-center justify-between gap-2">
@@ -2590,7 +2749,6 @@ export default function App() {
                               </div>
                             )}
 
-                            {/* BOTÃO PARA PROFESSORA LANÇAR NOTA NA ATIVIDADE DO ALUNO */}
                             {isAdmin && m.senderRole === 'student' && (
                               <div className="pt-1">
                                 {gradingMsgId === m.id ? (
@@ -2653,7 +2811,6 @@ export default function App() {
                     })}
                 </div>
 
-                {/* BARRA DE ENVIO */}
                 <form onSubmit={handleSendMessage} className="p-3 bg-white border-t border-[#2B1D16]/10 space-y-2">
                   {msgAttachment && (
                     <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-[#F8F5F1] text-xs font-semibold text-[#162A45]">
@@ -2745,7 +2902,9 @@ export default function App() {
                           : 'bg-[#F8F5F1] text-[#2B1D16]/70'
                       }`}
                     >
-                      {st.isToday ? '🎉 Aniversariante de Hoje!' : `Dia ${String(st.birthDay).padStart(2, '0')}/${String(st.birthMonth).padStart(2, '0')}`}
+                      {st.isToday
+                        ? '🎉 Aniversariante de Hoje!'
+                        : `Dia ${String(st.birthDay).padStart(2, '0')}/${String(st.birthMonth).padStart(2, '0')}`}
                     </span>
                     <Gift className={`w-5 h-5 ${st.isToday ? 'text-amber-300' : 'text-[#5E1B28]'}`} />
                   </div>
@@ -2833,7 +2992,6 @@ export default function App() {
               )}
             </div>
 
-            {/* PAINEL DE CONTROLE DE ACEITE (VISÃO DA PROFESSORA) */}
             {isAdmin && (
               <div className="lg:col-span-5 space-y-4">
                 <div className="bg-white p-6 rounded-3xl border border-[#2B1D16]/10 shadow-sm space-y-4">
